@@ -37,14 +37,15 @@ function build(cfg, h) {
         (SELECT count(*)::int FROM modules m WHERE m.course_id = c.id) AS modules,
         (SELECT count(*)::int FROM lessons l WHERE l.course_id = c.id) AS lessons,
         (SELECT count(*)::int FROM product_files pf WHERE pf.product_id = c.id) AS n_files,
-        (SELECT count(*)::int FROM enrollments e WHERE e.course_id = c.id) AS students
+        (SELECT count(*)::int FROM enrollments e WHERE e.course_id = c.id) AS students,
+        (SELECT count(*)::int FROM orders o WHERE o.course_id = c.id AND o.status = 'approved') AS sold
       FROM courses c ORDER BY c.sort_order, c.id`)).rows;
     res.send(views.cursosList(ctx(req, res), { courses }));
   });
 
   // Primeiro o tipo: curso ou produto digital. Só depois o cadastro.
   r.get('/admin/cursos/novo', (req, res) => {
-    const tipo = req.query.tipo === 'arquivos' ? 'download' : req.query.tipo === 'curso' ? 'course' : null;
+    const tipo = req.query.tipo === 'arquivos' ? 'download' : req.query.tipo === 'curso' ? 'course' : req.query.tipo === 'palestra' ? 'event' : null;
     if (!tipo) return res.send(views.escolherTipo(ctx(req, res)));
     res.send(views.cursoForm(ctx(req, res, { tipo }), {}));
   });
@@ -52,6 +53,7 @@ function build(cfg, h) {
   // Duplicar: abre o formulário de cadastro já preenchido, sem o endereço (slug). Nada é criado até salvar.
   r.get('/admin/cursos/:id/duplicar', async (req, res, next) => {
     const course = await courseOr404(req, next); if (!course) return;
+    if (C.typeOf(course) === 'event') return flashBack(req, res, 'info', 'Palestras ainda não podem ser duplicadas. Crie um novo cadastro de palestra.', `/admin/cursos/${course.id}`);
     const copy = await Dup.info(course.id);
     const values = { ...course, slug: '', title: `Cópia de ${course.title}`.slice(0, 120), status: 'draft', published_at: null, featured: false };
     res.send(views.cursoForm(ctx(req, res, { tipo: copy.type, copy }), { values }));
@@ -61,6 +63,7 @@ function build(cfg, h) {
   r.use('/admin/cursos/:id', async (req, res, next) => {
     if (!ID.test(req.params.id) || !/^\/(conteudo|avaliacoes|certificado|modulos)/.test(req.path)) return next();
     const c = (await db.q('SELECT product_type FROM courses WHERE id = $1', [req.params.id])).rows[0];
+    if (c && c.product_type === 'event') return flashBack(req, res, 'info', 'Palestra não tem módulos, aulas, avaliações nem certificado.', `/admin/cursos/${req.params.id}`);
     if (!c || c.product_type !== 'download') return next();
     flashBack(req, res, 'info', 'Produto digital não tem módulos, aulas nem certificado. Gerencie os arquivos aqui.', `/admin/cursos/${req.params.id}/arquivos`);
   });
@@ -74,7 +77,7 @@ function build(cfg, h) {
   };
   const COLS = ['slug', 'title', 'summary', 'description', 'description_html', 'target_audience', 'prerequisites', 'level', 'category', 'workload_hours', 'learn_items', 'able_items', 'faq',
     'intro_youtube_id', 'price_cents', 'promo_price_cents', 'promo_until', 'max_installments', 'access_type', 'access_months', 'expiry_notice_days', 'renewal_price_cents',
-    'sort_order', 'featured', 'status', 'published_at'];
+    'sort_order', 'featured', 'status', 'published_at', 'price_presencial_cents'];
   const colVal = (v, c) => (['learn_items', 'able_items', 'faq'].includes(c) ? JSON.stringify(v[c]) : v[c]);
   const slugTaken = async (slug, exceptId) => (await db.q('SELECT 1 FROM courses WHERE slug = $1 AND id <> $2', [slug, exceptId || 0])).rowCount > 0;
 
@@ -82,9 +85,10 @@ function build(cfg, h) {
     // Duplicação: o tipo vem do original; os dados vêm do formulário (já editados), o conteúdo vem do original.
     const copy = ID.test(String(req.body.copy_from || '')) ? await Dup.info(req.body.copy_from) : null;
     if (req.body.copy_from && !copy) return flashBack(req, res, 'error', 'O curso ou produto original não existe mais. Nada foi criado.', '/admin/cursos');
-    const tipo = copy ? copy.type : (req.body.product_type === 'download' ? 'download' : 'course');
+    const tipo = copy ? copy.type : (req.body.product_type === 'download' ? 'download' : req.body.product_type === 'event' ? 'event' : 'course');
     const { errors, values } = C.parseCourse(req.body, tipo);
     if (!errors.slug && await slugTaken(values.slug)) errors.slug = 'Já existe um curso com este endereço.';
+    if (tipo === 'event' && values.publish && !values.title) errors.publish = 'Informe o nome antes de publicar.';
     if (tipo === 'download' && values.publish) errors.publish = 'Um produto novo ainda não tem arquivos. Salve como rascunho, envie os arquivos e depois publique.';
     if (Object.keys(errors).length) return res.status(422).send(views.cursoForm(ctx(req, res, { raw: req.body, tipo, copy, copyFiles: req.body.copy_files === '1' }), { values, errors }));
     const v = saveValues(values);
@@ -107,6 +111,7 @@ function build(cfg, h) {
       const bits = tipo === 'download' ? [`${done.files} ${done.files === 1 ? 'arquivo' : 'arquivos'}`] : [`${done.modules} ${done.modules === 1 ? 'módulo' : 'módulos'}`, `${done.lessons} ${done.lessons === 1 ? 'aula' : 'aulas'}`, `${done.attachments} ${done.attachments === 1 ? 'anexo' : 'anexos'}`];
       return flashBack(req, res, 'success', `Cópia criada como rascunho, com ${bits.join(', ')}. Revise e publique quando estiver pronto.`, tipo === 'download' ? `/admin/cursos/${id}/arquivos` : `/admin/cursos/${id}/conteudo`);
     }
+    if (tipo === 'event') return flashBack(req, res, 'success', 'Palestra criada. Copie o link de venda abaixo quando for publicar.', `/admin/cursos/${id}`);
     if (tipo === 'download') return flashBack(req, res, 'success', 'Produto criado. Agora envie os arquivos que o comprador vai baixar.', `/admin/cursos/${id}/arquivos`);
     flashBack(req, res, 'success', 'Curso criado. Agora adicione os módulos e as aulas.', `/admin/cursos/${id}/conteudo`);
   });
@@ -127,7 +132,7 @@ function build(cfg, h) {
     await db.q(`UPDATE courses SET ${COLS.map((c, i) => `${c} = $${i + 2}`).join(', ')}, updated_at = now() WHERE id = $1`, [course.id, ...COLS.map((c) => colVal(v, c))]);
     const wasPublished = course.status === 'published';
     await audit(req, wasPublished !== (v.status === 'published') ? (v.status === 'published' ? 'course_published' : 'course_unpublished') : 'course_updated', { entity: 'course', entityId: course.id, meta: { slug: v.slug } });
-    flashBack(req, res, 'success', C.typeOf(course) === 'download' ? 'Produto salvo.' : 'Curso salvo.', `/admin/cursos/${course.id}`);
+    flashBack(req, res, 'success', C.typeOf(course) === 'event' ? 'Palestra salva.' : C.typeOf(course) === 'download' ? 'Produto salvo.' : 'Curso salvo.', `/admin/cursos/${course.id}`);
   });
 
   r.post('/admin/cursos/:id/capa', (req, res, next) => files.receive(req, res, (err) => {
@@ -163,6 +168,7 @@ function build(cfg, h) {
     const course = await courseOr404(req, next); if (!course) return;
     const n = (await db.q('SELECT count(*)::int n FROM enrollments WHERE course_id = $1', [course.id])).rows[0].n;
     if (n > 0) return flashBack(req, res, 'error', 'Este curso tem alunos matriculados e não pode ser excluído. Para tirá-lo da vitrine, deixe-o como rascunho.', `/admin/cursos/${course.id}`);
+    if (C.typeOf(course) === 'event' && (await db.q('SELECT 1 FROM orders WHERE course_id = $1 LIMIT 1', [course.id])).rowCount) return flashBack(req, res, 'error', 'Esta palestra já tem pedidos e não pode ser excluída. Deixe-a como rascunho para o link parar de vender.', `/admin/cursos/${course.id}`);
     const k = (await db.q('SELECT count(*)::int n FROM coupon_courses WHERE course_id = $1', [course.id])).rows[0].n;
     if (k > 0) return flashBack(req, res, 'error', 'Este curso está ligado a cupons, que ficam guardados no histórico, e não pode ser excluído. Para tirá-lo da vitrine, deixe-o como rascunho.', `/admin/cursos/${course.id}`);
     try {
@@ -178,7 +184,7 @@ function build(cfg, h) {
     }
     files.sweepVolume().catch(() => {});
     await audit(req, 'course_deleted', { entity: 'course', entityId: course.id, meta: { slug: course.slug } });
-    flashBack(req, res, 'info', C.typeOf(course) === 'download' ? 'Produto excluído.' : 'Curso excluído.', '/admin/cursos');
+    flashBack(req, res, 'info', C.typeOf(course) === 'event' ? 'Palestra excluída.' : C.typeOf(course) === 'download' ? 'Produto excluído.' : 'Curso excluído.', '/admin/cursos');
   });
 
   // ---- produto digital: arquivos para baixar ----

@@ -39,6 +39,10 @@ function load(env = process.env) {
     adminInitialPassword: env.ADMIN_INITIAL_PASSWORD || '',
     resendApiKey: env.RESEND_API_KEY || '',
     resendFrom: env.RESEND_FROM_EMAIL || '',
+    // EvoLumen Corporate (palestras): outra conta e outro domínio no Resend. Sem estas duas, as palestras usam o envio comum.
+    corpResendApiKey: env.RESEND_CORP_API_KEY || '',
+    corpResendFrom: env.RESEND_CORP_FROM_EMAIL || '',
+    corpReplyTo: env.RESEND_CORP_REPLY_TO || '', // para onde vai a resposta do RH (o remetente fica em outro subdomínio)
     mailTransport: appEnv === 'test' && env.MAIL_TRANSPORT === 'memory' ? 'memory' : 'resend',
     logLevel: env.LOG_LEVEL || 'info',
     // Pagamentos. O modo simulado só existe fora de produção; em produção a configuração recusa ligá-lo.

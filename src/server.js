@@ -103,6 +103,7 @@ function createApp(cfg) {
   const pay = require('./routes_pay');
   pay.mountWebhook(cfg, main.helpers, hooks);
   app.use(pay.build(cfg, main.helpers));
+  app.use(require('./routes_events').build(cfg, main.helpers)); // palestras (EvoLumen Corporate)
   app.use(require('./routes_sales').build(cfg, main.helpers));
   app.use(require('./routes_community').build(cfg, main.helpers));
   app.use(require('./routes_lgpd').build(cfg, main.helpers));

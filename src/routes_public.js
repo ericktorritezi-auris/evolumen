@@ -37,7 +37,7 @@ function build(cfg, h) {
   r.get('/cursos/:slug', whenCoupon, async (req, res, next) => {
     const isAdmin = req.user && req.user.role === 'admin';
     const course = await C.bySlug(req.params.slug, { includeDrafts: isAdmin });
-    if (!course) return next();
+    if (!course || course.product_type === 'event') return next(); // palestra só abre em /palestras/<slug>
     const visible = course.status === 'published' && course.published_at && new Date(course.published_at) <= new Date();
     const cur = await C.curriculum(course.id, { withFiles: true });
     let state = 'none';

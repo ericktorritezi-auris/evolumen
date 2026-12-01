@@ -10,7 +10,7 @@ function build(cfg, h) {
   const r = express.Router();
   r.use('/admin/promocoes', h.needUser, h.gate, h.needAdmin);
   const ctx = (req, res) => h.appCtx(req, res);
-  const courses = async () => (await db.q('SELECT id, title, price_cents, status FROM courses ORDER BY sort_order, id')).rows;
+  const courses = async () => (await db.q("SELECT id, title, price_cents, status FROM courses WHERE product_type <> 'event' ORDER BY sort_order, id")).rows;
   const flashBack = (req, res, type, text, to) => { h.setFlash(res, type, text); res.redirect(303, to); };
   const fromRow = (p) => ({ name: p.name, kind: p.kind, percent: p.percent || '', amount_cents: p.amount_cents, starts_at: P.localInput(p.starts_at), ends_at: P.localInput(p.ends_at), tag_text: p.tag_text || '', banner_text: p.banner_text || '', scope: p.all_products ? 'all' : 'selected', courses: p.courses.map((x) => String(x.id)), theme: p.theme });
 

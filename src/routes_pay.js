@@ -22,6 +22,7 @@ function build(cfg, h) {
 
   async function loadCourse(req, res, next) {
     const course = await C.bySlug(req.params.slug);
+    if (course && course.product_type === 'event') { next(); return null; } // palestra: checkout próprio em /palestras/<slug>/comprar
     const visible = course && course.status === 'published' && course.published_at && new Date(course.published_at) <= new Date();
     if (!visible) { next(); return null; }
     if (!cfg.paymentsEnabled) { h.setFlash(res, 'info', 'As vendas deste produto ainda não estão abertas.'); res.redirect(303, `/cursos/${course.slug}`); return null; }
@@ -120,6 +121,7 @@ function build(cfg, h) {
     // "Conta nova": o comprador ainda está com a senha provisória enviada por e-mail.
     let newUser = false;
     if (o.status === 'approved' && !req.user && o.user_id) newUser = !!(await db.q('SELECT 1 FROM users WHERE id = $1 AND must_change_password', [o.user_id])).rowCount;
+    if (course && course.product_type === 'event') return res.send(require('./views/events').orderPage({ ...h.appCtx(req, res), order: o, course, simulated: cfg.paymentProvider === 'simulated' }));
     res.send(views.orderPage({ ...h.appCtx(req, res), order: o, course, newUser, simulated: cfg.paymentProvider === 'simulated' }));
   });
 

@@ -28,7 +28,7 @@ function build(cfg, h) {
   r.get('/admin/financeiro', async (req, res) => {
     const per = F.period({ periodo: String(req.query.periodo || ''), de: String(req.query.de || ''), ate: String(req.query.ate || '') });
     const curso = ID.test(String(req.query.curso || '')) ? String(req.query.curso) : '';
-    const tipo = ['course', 'download'].includes(req.query.tipo) ? req.query.tipo : '';
+    const tipo = ['course', 'download', 'event'].includes(req.query.tipo) ? req.query.tipo : '';
     const data = await F.summary(per, curso || null, new Date(), tipo || null);
     const courses = (await db.q('SELECT id, title FROM courses ORDER BY title')).rows;
     res.send(views.financeiro(ctx(req, res), { per, curso, tipo, courses, data }));
@@ -36,13 +36,14 @@ function build(cfg, h) {
 
   // ---------- vendas ----------
   r.get('/admin/vendas', async (req, res) => {
-    const f = { q: String(req.query.q || '').trim().slice(0, 80), status: STATUSES.includes(req.query.status) ? req.query.status : '', curso: ID.test(String(req.query.curso || '')) ? String(req.query.curso) : '', forma: ['pix', 'card'].includes(req.query.forma) ? req.query.forma : '' };
+    const f = { q: String(req.query.q || '').trim().slice(0, 80), status: STATUSES.includes(req.query.status) ? req.query.status : '', curso: ID.test(String(req.query.curso || '')) ? String(req.query.curso) : '', forma: ['pix', 'card'].includes(req.query.forma) ? req.query.forma : '', modalidade: ['online', 'presencial'].includes(req.query.modalidade) ? req.query.modalidade : '' };
     const page = Math.max(1, parseInt(req.query.p, 10) || 1);
     const w = ['1=1']; const p = [];
     if (f.q) { p.push(`%${f.q.toLowerCase()}%`); w.push(`(lower(o.buyer->>'name') LIKE $${p.length} OR lower(o.buyer->>'email') LIKE $${p.length} OR lower(o.public_id) LIKE $${p.length})`); }
     if (f.status) { p.push(f.status); w.push(`o.status = $${p.length}`); }
     if (f.curso) { p.push(f.curso); w.push(`o.course_id = $${p.length}`); }
     if (f.forma) { p.push(f.forma); w.push(`o.method = $${p.length}`); }
+    if (f.modalidade) { p.push(f.modalidade); w.push(`o.modality = $${p.length}`); }
     const where = w.join(' AND ');
     const total = (await db.q(`SELECT count(*)::int AS n FROM orders o WHERE ${where}`, p)).rows[0].n;
     const pages = Math.max(1, Math.ceil(total / PAGE));
@@ -74,7 +75,7 @@ function build(cfg, h) {
     try {
       const out = await S.approveRefund(cfg, h.background, req, o.id, { requestId: ID.test(String(req.body.request || '')) ? req.body.request : null });
       if (out && out.result === 'reembolso_pendente') return flashBack(req, res, 'success', 'O Mercado Pago aceitou o pedido e ainda está processando. O acesso é cancelado quando ele confirmar.', back);
-      flashBack(req, res, 'success', 'Valor devolvido. O acesso e o certificado foram cancelados.', back);
+      flashBack(req, res, 'success', S.isEvent(await C.byId(o.course_id)) ? 'Palestra cancelada e valor devolvido. O comprador recebeu um e-mail.' : 'Valor devolvido. O acesso e o certificado foram cancelados.', back);
     } catch (e) { fail(req, res, e, back); }
   });
 

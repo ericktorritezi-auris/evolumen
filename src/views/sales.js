@@ -8,6 +8,7 @@ const { area } = require('./admin');
 const { brl } = require('../courses');
 const { STATUS, STATUS_CLASS, METHOD, fmtDate, fmtDateTime } = require('./pay');
 const F = require('../finance');
+const EV = require('../events');
 
 const shell = (ctx, title, content, path) => shellApp({ cfg: ctx.cfg, user: ctx.user, csrf: ctx.csrf, flash: ctx.flash, path, title, content });
 const sel = (id, name, value, opts) => html`<select id="${id}" name="${name}">${opts.map(([v, l]) => html`<option value="${v}"${String(value) === String(v) ? raw(' selected') : ''}>${l}</option>`)}</select>`;
@@ -16,7 +17,7 @@ const pager = (page, pages, qs) => (pages > 1 ? html`<nav class="pager" aria-lab
 
 // ---- lista de vendas ----
 function vendas(ctx, { rows, courses, f, page, pages, total, kpi, requests }) {
-  const qs = (p) => { const u = new URLSearchParams(); for (const k of ['q', 'status', 'curso', 'forma']) if (f[k]) u.set(k, f[k]); if (p > 1) u.set('p', p); const s = u.toString(); return `/admin/vendas${s ? '?' + s : ''}`; };
+  const qs = (p) => { const u = new URLSearchParams(); for (const k of ['q', 'status', 'curso', 'forma', 'modalidade']) if (f[k]) u.set(k, f[k]); if (p > 1) u.set('p', p); const s = u.toString(); return `/admin/vendas${s ? '?' + s : ''}`; };
   const content = html`${titleRow('Vendas e renovações', 'Cada compra, renovação e reembolso, com o histórico de pagamento.')}
   ${!ctx.cfg.isProd && ctx.cfg.paymentProvider === 'simulated' ? html`<p><a class="btn btn--outline btn--sm" href="/admin/simulador">Abrir o simulador de pagamento</a></p>` : ''}
   <div class="stats">
@@ -34,10 +35,11 @@ function vendas(ctx, { rows, courses, f, page, pages, total, kpi, requests }) {
     <div class="field"><label for="status">Situação</label>${sel('status', 'status', f.status || '', [['', 'Todas'], ...Object.entries(STATUS)])}</div>
     <div class="field"><label for="curso">Produto</label>${sel('curso', 'curso', f.curso || '', [['', 'Todos'], ...courses.map((c) => [c.id, c.title])])}</div>
     <div class="field"><label for="forma">Forma</label>${sel('forma', 'forma', f.forma || '', [['', 'Todas'], ['pix', 'Pix'], ['card', 'Cartão']])}</div>
+    <div class="field"><label for="modalidade">Modalidade (palestras)</label>${sel('modalidade', 'modalidade', f.modalidade || '', [['', 'Todas'], ['online', 'Online'], ['presencial', 'Presencial']])}</div>
     <div class="row"><button class="btn btn--outline" type="submit">Filtrar</button></div></form>
   <section class="card">${rows.length ? html`<p class="muted small">${total} ${total === 1 ? 'pedido' : 'pedidos'}</p><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Data</th><th>Aluno</th><th>Produto</th><th>Forma</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody>
     ${rows.map((o) => html`<tr><td data-l="Data">${fmtDateTime(o.created_at)}</td><td data-l="Aluno"><b>${o.buyer.name}</b><br><span class="muted small">${o.buyer.email}</span></td>
-      <td data-l="Produto">${o.course_title}${o.kind === 'renewal' ? html` <span class="pill">Renovação</span>` : ''}</td><td data-l="Forma">${METHOD[o.method]}${o.installments > 1 ? html`<br><span class="muted small">${o.installments}x</span>` : ''}</td>
+      <td data-l="Produto">${o.course_title}${o.kind === 'renewal' ? html` <span class="pill">Renovação</span>` : ''}${o.modality ? html` <span class="pill">Palestra · ${o.modality === 'presencial' ? 'Presencial' : 'Online'}</span>` : ''}</td><td data-l="Forma">${METHOD[o.method]}${o.installments > 1 ? html`<br><span class="muted small">${o.installments}x</span>` : ''}</td>
       <td data-l="Valor">${brl(o.paid_cents || o.price_cents)}${o.coupon_code ? html`<br><span class="muted small">cupom ${o.coupon_code}</span>` : ''}</td><td data-l="Situação">${pill(o.status)}</td>
       <td class="tbl__act"><a class="btn btn--ghost btn--sm" href="/admin/vendas/${o.id}">Detalhes</a></td></tr>`)}</tbody></table></div>${pager(page, pages, qs)}`
     : html`<div class="empty">${lumen('pensa', 90)}<p class="muted">Nenhum pedido neste filtro.</p></div>`}</section>`;
@@ -50,7 +52,7 @@ function venda(ctx, { o, course, refunds, canRefund }) {
   const content = html`<a class="back" href="/admin/vendas">← Vendas</a>${titleRow(`Pedido ${o.public_id}`, `${course ? course.title : ''}`)}
   <section class="card"><div class="row">${pill(o.status)}${o.kind === 'renewal' ? html`<span class="pill">Renovação</span>` : ''}</div>
     ${dl([
-    ['Comprador', html`${o.buyer.name}<br><span class="muted small">${o.buyer.email}</span>`],
+    ...(o.modality ? [['Modalidade', o.modality === 'presencial' ? 'Presencial' : 'Online'], ...EV.buyerRows(o.buyer)] : [['Comprador', html`${o.buyer.name}<br><span class="muted small">${o.buyer.email}</span>`]]),
     ['Criado em', fmtDateTime(o.created_at)],
     ['Forma', `${METHOD[o.method]}${o.installments > 1 ? ` em ${o.installments}x` : ''}`],
     ['Preço de tabela', brl(o.list_cents)],
@@ -64,7 +66,9 @@ function venda(ctx, { o, course, refunds, canRefund }) {
   ])}</section>
   ${refunds.length ? html`<section class="card"><h2 class="t-card">Pedidos de reembolso</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Data</th><th>Situação</th><th>Motivo</th><th>Resposta</th></tr></thead><tbody>
     ${refunds.map((r) => html`<tr><td data-l="Data">${fmtDateTime(r.created_at)}</td><td data-l="Situação">${{ requested: 'Aguardando', approved: 'Aprovado', rejected: 'Recusado', failed: 'Falhou no gateway' }[r.status]}</td><td data-l="Motivo">${r.reason || '—'}</td><td data-l="Resposta">${r.admin_note || '—'}</td></tr>`)}</tbody></table></div></section>` : ''}
-  ${canRefund ? html`<section class="card"><h2 class="t-card">Devolver o valor</h2><p class="muted small">O Mercado Pago devolve ao aluno, o acesso ao produto é cancelado e o certificado é revogado.</p>
+  ${canRefund && o.modality ? html`<section class="card"><h2 class="t-card">Cancelar palestra e reembolsar</h2><p class="muted small">O Mercado Pago devolve o valor ao comprador e ele recebe um e-mail. A nota fiscal, se já emitida, é cancelada por você fora do sistema.</p>
+    <form method="post" action="/admin/vendas/${o.id}/reembolsar" class="inline" data-confirm="Cancelar a palestra e devolver o valor ao comprador?">${csrfInput(ctx.csrf)}<button class="btn btn--primary" type="submit">Cancelar palestra e reembolsar</button></form></section>` : ''}
+  ${canRefund && !o.modality ? html`<section class="card"><h2 class="t-card">Devolver o valor</h2><p class="muted small">O Mercado Pago devolve ao aluno, o acesso ao produto é cancelado e o certificado é revogado.</p>
     <form method="post" action="/admin/vendas/${o.id}/reembolsar" class="inline" data-confirm="Devolver o valor e cancelar o acesso deste aluno?">${csrfInput(ctx.csrf)}<button class="btn btn--primary" type="submit">Reembolsar agora</button></form></section>` : ''}`;
   return shell(ctx, `Pedido ${o.public_id}`, content, '/admin/vendas');
 }
@@ -152,7 +156,7 @@ function financeiro(ctx, { per, curso, tipo = '', courses, data: d }) {
     <div class="field"><label for="periodo">Período</label>${sel('periodo', 'periodo', per.key, Object.entries(F.PRESETS))}</div>
     <div class="field"><label for="de">De</label><input id="de" type="date" name="de" value="${per.from}"></div>
     <div class="field"><label for="ate">Até</label><input id="ate" type="date" name="ate" value="${per.to}"></div>
-    <div class="field"><label for="tipo">Tipo</label>${sel('tipo', 'tipo', tipo, [['', 'Todos'], ['course', 'Cursos'], ['download', 'Produtos digitais']])}</div>
+    <div class="field"><label for="tipo">Tipo</label>${sel('tipo', 'tipo', tipo, [['', 'Todos'], ['course', 'Cursos'], ['download', 'Produtos digitais'], ['event', 'Eventos e palestras']])}</div>
     <div class="field"><label for="curso">Curso ou produto</label>${sel('curso', 'curso', curso || '', [['', 'Todos'], ...courses.map((c) => [c.id, c.title])])}</div>
     <div class="row"><button class="btn btn--outline" type="submit">Atualizar</button></div></form>
   <p class="muted small">${per.label}: ${dBR(per.from)} a ${dBR(per.to)}. ${custom ? '' : 'As datas "De" e "Até" só valem em "Período livre".'}</p>
@@ -173,7 +177,7 @@ function financeiro(ctx, { per, curso, tipo = '', courses, data: d }) {
     ${d.series.filter((x) => x.gross || x.refunds).map((x) => html`<tr><td data-l="${d.unit === 'month' ? 'Mês' : 'Dia'}">${label(x.key, d.unit)}</td><td data-l="Receita bruta">${brl(x.gross)}</td><td data-l="Devolvido">${brl(x.refunds)}</td></tr>`)}</tbody></table></div></details></section>
   <section class="card"><h2 class="t-card">Por curso e produto</h2>
     ${d.byCourse.length ? html`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nome</th><th>Tipo</th><th>Vendas</th><th>Bruta</th><th>Devoluções</th><th>Devolvido</th><th>Líquida</th></tr></thead><tbody>
-    ${d.byCourse.map((c) => html`<tr><td data-l="Nome">${c.title}</td><td data-l="Tipo">${c.product_type === 'download' ? 'Produto' : 'Curso'}</td><td data-l="Vendas">${c.sales}</td><td data-l="Bruta">${brl(c.gross)}</td><td data-l="Devoluções">${c.refunds}</td><td data-l="Devolvido">${brl(c.refunded_value)}</td><td data-l="Líquida">${brl(c.net)}</td></tr>`)}</tbody></table></div>` : html`<p class="muted">Nenhuma venda nem devolução neste período.</p>`}</section>
+    ${d.byCourse.map((c) => html`<tr><td data-l="Nome">${c.title}</td><td data-l="Tipo">${c.product_type === 'download' ? 'Produto' : c.product_type === 'event' ? 'Palestra' : 'Curso'}</td><td data-l="Vendas">${c.sales}</td><td data-l="Bruta">${brl(c.gross)}</td><td data-l="Devoluções">${c.refunds}</td><td data-l="Devolvido">${brl(c.refunded_value)}</td><td data-l="Líquida">${brl(c.net)}</td></tr>`)}</tbody></table></div>` : html`<p class="muted">Nenhuma venda nem devolução neste período.</p>`}</section>
   <section class="card"><h2 class="t-card">Por forma de pagamento</h2>
     ${d.byMethod.length ? html`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Forma</th><th>Vendas</th><th>Bruta</th></tr></thead><tbody>
     ${d.byMethod.map((m) => html`<tr><td data-l="Forma">${METHOD[m.method] || m.method}</td><td data-l="Vendas">${m.n}</td><td data-l="Bruta">${brl(m.gross)}</td></tr>`)}</tbody></table></div>` : html`<p class="muted">Sem vendas neste período.</p>`}</section>
