@@ -36,7 +36,7 @@ function period(q, now = new Date()) {
 
 async function summary({ from, to }, courseId, now = new Date(), tipo = null) {
   const cid = courseId || null;
-  const kind = tipo === 'course' || tipo === 'download' ? tipo : null;
+  const kind = tipo === 'course' || tipo === 'download' || tipo === 'event' ? tipo : null;
   const base = [from, to, cid, kind];
   // início e fim (exclusivo) em horário de Brasília
   const S = "($1::date)::timestamp AT TIME ZONE 'America/Sao_Paulo'";

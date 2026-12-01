@@ -26,10 +26,12 @@ const money = (cents) => Math.round(cents) / 100;
 const mpDate = (d) => new Date(d.getTime() - 3 * 3600 * 1000).toISOString().replace('Z', '-03:00');
 
 function payerOf(buyer) {
-  const parts = String(buyer.name || '').trim().split(/\s+/);
+  // Palestra para empresa: o pagador é o responsável, com o CNPJ da empresa como documento.
+  const parts = String(buyer.kind === 'company' && buyer.contact ? buyer.contact : buyer.name || '').trim().split(/\s+/);
   return {
     email: buyer.email, first_name: parts[0] || buyer.name, last_name: parts.slice(1).join(' ') || parts[0],
-    ...(buyer.cpf ? { identification: { type: 'CPF', number: String(buyer.cpf).replace(/\D/g, '') } } : {}),
+    ...(buyer.cnpj ? { identification: { type: 'CNPJ', number: String(buyer.cnpj).replace(/\D/g, '') } }
+      : buyer.cpf ? { identification: { type: 'CPF', number: String(buyer.cpf).replace(/\D/g, '') } } : {}),
   };
 }
 

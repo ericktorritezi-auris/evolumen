@@ -51,22 +51,27 @@ const dateOnly = (v) => {
 function parseCourse(b, type = 'course') {
   const errors = {};
   const dl = type === 'download';
+  const ev = type === 'event';
   const clip = (v, n) => String(v || '').trim().slice(0, n);
   const title = clip(b.title, 120).replace(/\s+/g, ' ');
-  if (title.length < 3) errors.title = dl ? 'Informe o nome do produto (mínimo 3 letras).' : 'Informe o nome do curso (mínimo 3 letras).';
+  if (title.length < 3) errors.title = ev ? 'Informe o nome da palestra (mínimo 3 letras).' : dl ? 'Informe o nome do produto (mínimo 3 letras).' : 'Informe o nome do curso (mínimo 3 letras).';
   let slug = clip(b.slug, 80).toLowerCase() || slugify(title);
   if (!SLUG_RE.test(slug) || slug.length < 3) errors.slug = 'Use só letras minúsculas, números e hífen. Ex.: protocolo-essencia.';
-  const level = dl ? 'nao_se_aplica' : (Object.keys(LEVELS).includes(b.level) ? b.level : 'iniciante');
+  const level = dl || ev ? 'nao_se_aplica' : (Object.keys(LEVELS).includes(b.level) ? b.level : 'iniciante');
 
   const price = parseMoney(b.price);
-  if (price.error || price.empty) errors.price = 'Informe o valor. Ex.: 197,00. Use 0 para gratuito.';
-  const promo = parseMoney(b.promo_price);
+  if (price.error || price.empty) errors.price = ev ? 'Informe o valor da palestra online. Ex.: 3500,00.' : 'Informe o valor. Ex.: 197,00. Use 0 para gratuito.';
+  if (ev && !errors.price && !(price.cents > 0)) errors.price = 'O valor online precisa ser maior que zero.';
+  const pres = parseMoney(ev ? b.price_presencial : '');
+  if (pres.error) errors.price_presencial = 'Valor inválido. Ex.: 5500,00.';
+  else if (ev && !pres.empty && !(pres.cents > 0)) errors.price_presencial = 'O valor presencial precisa ser maior que zero, ou deixe vazio para vender só online.';
+  const promo = parseMoney(ev ? '' : b.promo_price);
   if (promo.error) errors.promo_price = 'Valor inválido. Ex.: 147,00.';
   if (!promo.error && !promo.empty && !price.error && !price.empty && promo.cents >= price.cents) errors.promo_price = 'O preço promocional precisa ser menor que o valor normal.';
-  const promoUntil = clip(b.promo_until, 10) ? dateOnly(b.promo_until) : null;
-  if (clip(b.promo_until, 10) && !promoUntil) errors.promo_until = 'Data inválida.';
+  const promoUntil = !ev && clip(b.promo_until, 10) ? dateOnly(b.promo_until) : null;
+  if (!ev && clip(b.promo_until, 10) && !promoUntil) errors.promo_until = 'Data inválida.';
 
-  const accessType = b.access_type === 'months' ? 'months' : 'lifetime';
+  const accessType = !ev && b.access_type === 'months' ? 'months' : 'lifetime';
   let months = null;
   if (accessType === 'months') {
     months = Number(b.access_months);
@@ -81,7 +86,7 @@ function parseCourse(b, type = 'course') {
 
   const intro = youtubeId(b.intro_video);
   if (intro.error) errors.intro_video = 'Link do YouTube inválido.';
-  const hours = dl ? '' : clip(b.workload_hours, 5);
+  const hours = dl ? '' : clip(b.workload_hours, 5); // em palestra, é a duração em horas
   let workload = null;
   if (hours) { workload = Number(hours); if (!Number.isInteger(workload) || workload < 1 || workload > 2000) errors.workload_hours = 'Informe horas inteiras (1 a 2000).'; }
   const inst = Number(b.max_installments || 12);
@@ -113,12 +118,12 @@ function parseCourse(b, type = 'course') {
     errors,
     values: {
       slug, title, summary: clip(b.summary, 240), description: descText.slice(0, 6000), description_html: descHtml, keepDesc,
-      target_audience: dl ? '' : clip(b.target_audience, 600), prerequisites: dl ? '' : clip(b.prerequisites, 600), level, category: clip(b.category, 60),
+      target_audience: dl ? '' : clip(b.target_audience, 600), prerequisites: dl || ev ? '' : clip(b.prerequisites, 600), level, category: clip(b.category, 60),
       workload_hours: workload, learn_items: lines(b.learn_items, 12, 200), able_items: dl ? [] : lines(b.able_items, 12, 200), faq,
       intro_youtube_id: intro.id || null,
-      price_cents: price.cents ?? 0, promo_price_cents: promo.cents ?? null, promo_until: promoUntil,
+      price_cents: price.cents ?? 0, price_presencial_cents: ev && !pres.error && !pres.empty ? pres.cents : null, promo_price_cents: promo.cents ?? null, promo_until: promoUntil,
       max_installments: inst, access_type: accessType, access_months: months,
-      expiry_notice_days: days.join(','), renewal_price_cents: accessType === 'months' ? (renewal.cents ?? null) : null,
+      expiry_notice_days: days.join(','), renewal_price_cents: !ev && accessType === 'months' ? (renewal.cents ?? null) : null,
       sort_order: order, featured: b.featured === '1', publish, pubDate,
     },
   };
@@ -129,6 +134,7 @@ function parseCourse(b, type = 'course') {
 // `campaign` é a promoção do site que alcança o produto (mesmo quando a do produto é mais barata): enquanto ela existir, cupom não vale.
 // Com { campaign: false } só vale a promoção do próprio produto (usado na renovação).
 function effectivePrice(c, now = new Date(), { campaign = true } = {}) {
+  if (c.product_type === 'event') return { cents: c.price_cents, original: null }; // palestra: sem promoção, sem campanha
   const promoOn = c.promo_price_cents != null && (!c.promo_until || new Date(String(c.promo_until).slice(0, 10) + 'T23:59:59-03:00') >= now);
   const own = { cents: promoOn ? c.promo_price_cents : c.price_cents, original: promoOn ? c.price_cents : null };
   if (!campaign) return own;
@@ -144,8 +150,8 @@ const accessLabel = (c) => (c.access_type === 'lifetime' ? 'Vitalício' : c.acce
 const LIVE = 'l.active AND EXISTS (SELECT 1 FROM modules mm WHERE mm.id = l.module_id AND mm.active)';
 // Aula que conta no percentual e no certificado: viva e que não seja bônus (1.1.2).
 const COUNTED = `${LIVE} AND NOT l.is_bonus`;
-const TYPES = { course: 'Curso', download: 'Produto digital' };
-const typeOf = (c) => (c && c.product_type === 'download' ? 'download' : 'course');
+const TYPES = { course: 'Curso', download: 'Produto digital', event: 'Evento e palestra' };
+const typeOf = (c) => (c && c.product_type === 'download' ? 'download' : c && c.product_type === 'event' ? 'event' : 'course');
 const VISIBLE = "c.status = 'published' AND c.published_at IS NOT NULL AND c.published_at <= now()";
 
 async function listPublic() {
@@ -153,7 +159,7 @@ async function listPublic() {
     SELECT c.*, (SELECT count(*)::int FROM lessons l WHERE l.course_id = c.id AND (l.youtube_id IS NOT NULL OR l.instagram_url IS NOT NULL) AND ${LIVE}) AS videos,
            (SELECT count(*)::int FROM lesson_files lf JOIN lessons l ON l.id = lf.lesson_id WHERE l.course_id = c.id AND ${LIVE}) AS materials,
            (SELECT count(*)::int FROM product_files pf WHERE pf.product_id = c.id) AS n_files
-    FROM courses c WHERE ${VISIBLE}
+    FROM courses c WHERE ${VISIBLE} AND c.product_type <> 'event'
     ORDER BY c.featured DESC, c.sort_order, c.published_at DESC, c.id`);
   return r.rows;
 }

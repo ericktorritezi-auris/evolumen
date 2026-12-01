@@ -1,7 +1,7 @@
 {
-  "version": "2.5.2",
+  "version": "2.6.1",
   "display": "1.3",
   "phase": 6,
-  "released": "2026-11-19",
-  "note": "Cupom de afiliado durante a promoção: o desconto não vale, mas a venda é registrada para quem indicou (comissão normal) o cupom não é gasto e há aviso por e-mail aos afiliados."
+  "released": "2026-12-01",
+  "note": "Eventos e palestras (EvoLumen Corporate): terceiro tipo de cadastro, vendido por link /palestras/<slug>, online ou presencial, para empresa (CNPJ) ou pessoa física (CPF), com e-mails por um Resend próprio."
 }

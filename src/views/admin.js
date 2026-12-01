@@ -17,6 +17,8 @@ const EYE = raw('<svg viewBox="0 0 24 24" width="20" height="20" fill="none" str
 const CAP = raw('<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 9l10-5 10 5-10 5L2 9z"/><path d="M6 11.5V16c0 1.4 2.7 3 6 3s6-1.6 6-3v-4.5"/><path d="M22 9v5"/></svg>');
 function tabs(course, active) {
   const dl = C.typeOf(course) === 'download';
+  if (C.typeOf(course) === 'event') return html`<nav class="tabs" aria-label="Seções da palestra"><a href="/admin/cursos/${course.id}" class="is-active" aria-current="page">Dados da palestra</a>
+    <span class="tabs__tools"><a href="/palestras/${course.slug}" class="tabs__ico" data-tip="Ver página" aria-label="Ver página (abre em nova aba)" target="_blank" rel="noopener">${EYE}</a></span></nav>`;
   const t = dl ? [['dados', 'Dados do produto', `/admin/cursos/${course.id}`], ['arquivos', 'Arquivos', `/admin/cursos/${course.id}/arquivos`], ['matriculas', 'Compradores', `/admin/cursos/${course.id}/matriculas`]] : [['dados', 'Dados do curso', `/admin/cursos/${course.id}`], ['conteudo', 'Módulos e aulas', `/admin/cursos/${course.id}/conteudo`], ['avaliacoes', 'Avaliações e certificado', `/admin/cursos/${course.id}/avaliacoes`], ['atividades', 'Atividades', `/admin/cursos/${course.id}/atividades`], ['matriculas', 'Matrículas', `/admin/cursos/${course.id}/matriculas`]];
   return html`<nav class="tabs" aria-label="Seções do curso">${t.map(([k, label, href]) => html`<a href="${href}" class="${k === active ? 'is-active' : ''}"${k === active ? raw(' aria-current="page"') : ''}>${label}${k === 'atividades' && course.act_pending > 0 ? html` <span class="pill pill--warn">${course.act_pending}</span>` : ''}</a>`)}
     <span class="tabs__tools"><a href="/cursos/${course.slug}" class="tabs__ico" data-tip="Ver página" aria-label="Ver página (abre em nova aba)" target="_blank" rel="noopener">${EYE}</a><a href="/curso/${course.slug}" class="tabs__ico" data-tip="Ver como aluno" aria-label="Ver como aluno (abre em nova aba)" target="_blank" rel="noopener">${CAP}</a></span></nav>`;
@@ -37,6 +39,7 @@ function escolherTipo(ctx) {
     <div class="typegrid">
       ${card('/admin/cursos/novo?tipo=curso', 'book', 'Curso', 'Módulos, aulas em vídeo, apostilas, quiz, prova final, fórum e certificado.')}
       ${card('/admin/cursos/novo?tipo=arquivos', 'file', 'Produto digital', 'E-book, ferramenta de trabalho, áudio de meditação ou pacote para baixar. Sem aulas, prova nem certificado.')}
+      ${card('/admin/cursos/novo?tipo=palestra', 'users', 'Evento e palestra', 'EvoLumen Corporate: palestra para empresas, vendida por link próprio (fora da vitrine), online ou presencial.')}
     </div>`;
   return shell(ctx, 'Novo cadastro', content);
 }
@@ -78,8 +81,8 @@ function cursosList(ctx, { courses }) {
   const content = html`${titleRow('Cursos e produtos', 'Tudo o que você cadastra aqui aparece na vitrine da página inicial, quando publicado.')}
   <div class="row row--top"><a class="btn btn--primary" href="/admin/cursos/novo">Novo cadastro</a></div>
   ${courses.length ? html`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nome</th><th>Tipo</th><th>Status</th><th>Alunos</th><th>Valor</th><th></th></tr></thead><tbody>
-    ${courses.map((c) => html`<tr><td data-l="Curso"><b>${c.title}</b><br><span class="muted small">/cursos/${c.slug} · ${c.product_type === 'download' ? html`${c.n_files} ${c.n_files === 1 ? 'arquivo' : 'arquivos'}` : html`${c.modules} ${c.modules === 1 ? 'módulo' : 'módulos'}, ${c.lessons} ${c.lessons === 1 ? 'aula' : 'aulas'}`}</span></td>
-      <td data-l="Tipo"><span class="pill${c.product_type === 'download' ? ' pill--draft' : ''}">${c.product_type === 'download' ? 'Produto digital' : 'Curso'}</span></td>
+    ${courses.map((c) => html`<tr><td data-l="Curso"><b>${c.title}</b><br><span class="muted small">${c.product_type === 'event' ? html`/palestras/${c.slug} · ${c.sold} ${c.sold === 1 ? 'venda' : 'vendas'}` : html`/cursos/${c.slug} · ${c.product_type === 'download' ? html`${c.n_files} ${c.n_files === 1 ? 'arquivo' : 'arquivos'}` : html`${c.modules} ${c.modules === 1 ? 'módulo' : 'módulos'}, ${c.lessons} ${c.lessons === 1 ? 'aula' : 'aulas'}`}`}</span></td>
+      <td data-l="Tipo"><span class="pill${c.product_type === 'download' ? ' pill--draft' : ''}">${c.product_type === 'download' ? 'Produto digital' : c.product_type === 'event' ? 'Palestra' : 'Curso'}</span></td>
       <td data-l="Status">${c.visible ? html`<span class="pill pill--ok">Publicado</span>` : (c.status === 'published' ? html`<span class="pill">Agendado ${fmtDate(c.published_at)}</span>` : html`<span class="pill pill--draft">Rascunho</span>`)}</td>
       <td data-l="Alunos">${c.students}</td><td data-l="Valor">${C.brl(c.price_cents)}</td>
       <td class="tbl__act"><a class="btn btn--outline btn--sm" href="/admin/cursos/${c.id}">Editar</a> <a class="btn btn--ghost btn--sm" href="/admin/cursos/${c.id}/duplicar">Duplicar</a></td></tr>`)}</tbody></table></div>`
@@ -128,7 +131,69 @@ function copyCard(c, filesOn = true) {
     <p class="muted small">Não leva: vendas, matrículas, avaliações, cupons, contadores de download${dl ? '' : ', provas e certificados'}. A cópia nasce como rascunho. Preencha o endereço (slug), que precisa ser único.</p></section>`;
 }
 
+// Palestra (EvoLumen Corporate): cadastro próprio, com dois valores e o link de venda.
+const isNew0 = (ctx, course) => !course;
+function eventoForm(ctx, { course, values, errors = {} }) {
+  const isNew = !course;
+  const v = values || course || { max_installments: 12, sort_order: 100, learn_items: [], able_items: [], faq: [] };
+  const toLines = (x) => (Array.isArray(x) ? x.join('\n') : (x || ''));
+  const raw_ = ctx.raw || {};
+  const money = (cents, r) => (r !== undefined ? r : C.brlInput(cents));
+  const faq = v.faq || [];
+  const published = v.publish !== undefined ? v.publish : v.status === 'published';
+  const pubDate = raw_.published_at !== undefined ? raw_.published_at : (v.published_at ? isoDate(v.published_at) : '');
+  const link = course ? `${ctx.cfg.baseUrl}/palestras/${course.slug}` : '';
+  const content = html`<a class="back" href="/admin/cursos">← Cursos e produtos</a>
+  ${titleRow(isNew ? 'Nova palestra' : v.title, isNew ? 'EvoLumen Corporate. Não aparece na vitrine: é vendida pelo link.' : '')}
+  ${isNew ? '' : tabs(course, 'dados')}
+  ${!isNew ? html`<section class="card"><h2 class="t-card">Link de venda</h2><p class="muted small">Envie este link ao RH. A palestra só abre para compra depois de publicada.</p>
+    <div class="row"><textarea id="evlink" rows="1" readonly aria-label="Link de venda da palestra">${link}</textarea><button type="button" class="btn btn--outline btn--sm" data-copy="evlink">Copiar link</button></div></section>` : ''}
+  ${errors.general ? html`<div class="alert alert--error" role="alert">${errors.general}</div>` : (Object.keys(errors).length ? html`<div class="alert alert--error" role="alert">Confira os campos destacados.</div>` : '')}
+  <form method="post" action="${isNew ? '/admin/cursos' : '/admin/cursos/' + course.id}" class="form" novalidate>
+    ${csrfInput(ctx.csrf)}${isNew ? html`<input type="hidden" name="product_type" value="event">` : ''}
+    <section class="card"><h2 class="t-card">Dados da palestra</h2><div class="form form--grid">
+      <div class="span2">${field({ id: 'title', label: 'Nome da palestra', value: v.title || '', error: errors.title, required: true })}</div>
+      ${field({ id: 'slug', label: 'Endereço (slug)', value: v.slug || '', error: errors.slug, note: 'Vira /palestras/<slug>. Se deixar vazio, é criado pelo nome. Evite mudar depois de enviar o link.' })}
+      ${field({ id: 'workload_hours', label: 'Duração (horas)', value: v.workload_hours || '', inputmode: 'numeric', error: errors.workload_hours })}
+      <div class="span2">${field({ id: 'summary', label: 'Resumo (aparece abaixo do título)', value: v.summary || '', note: 'Até 240 letras.' })}</div>
+      <div class="span2">${descEditor(v, errors.description)}</div>
+      <div class="span2">${area('target_audience', 'Para quem é', v.target_audience, { rows: 3 })}</div>
+    </div></section>
+    <section class="card"><h2 class="t-card">Conteúdo da página</h2><div class="form">
+      ${area('learn_items', 'O que a equipe leva (um item por linha)', toLines(v.learn_items), { rows: 5 })}
+      ${area('able_items', 'Resultados esperados (um item por linha)', toLines(v.able_items), { rows: 4 })}
+      <h3 class="t-sub">Perguntas frequentes (até 5)</h3>
+      ${[1, 2, 3, 4, 5].map((i) => html`<div class="form form--grid">${field({ id: `faq_q${i}`, label: `Pergunta ${i}`, value: raw_[`faq_q${i}`] !== undefined ? raw_[`faq_q${i}`] : (faq[i - 1] ? faq[i - 1].q : ''), error: errors[`faq${i}`] })}
+        ${field({ id: `faq_a${i}`, label: `Resposta ${i}`, value: raw_[`faq_a${i}`] !== undefined ? raw_[`faq_a${i}`] : (faq[i - 1] ? faq[i - 1].a : '') })}</div>`)}
+    </div></section>
+    <section class="card"><h2 class="t-card">Valores e pagamento</h2><div class="form form--grid">
+      ${field({ id: 'price', label: 'Valor online (R$)', value: money(v.price_cents, raw_.price), error: errors.price, inputmode: 'decimal', required: true })}
+      ${field({ id: 'price_presencial', label: 'Valor presencial (R$)', value: money(v.price_presencial_cents, raw_.price_presencial), error: errors.price_presencial, inputmode: 'decimal', note: 'Vazio = só online. O comprador escolhe a modalidade.' })}
+      ${field({ id: 'max_installments', label: 'Parcelamento máximo no cartão', value: v.max_installments, inputmode: 'numeric', error: errors.max_installments })}
+    </div><p class="muted small">Sem promoção, cupom ou afiliado. Na palestra presencial, a página, o checkout e os e-mails avisam sobre deslocamento, hospedagem e alimentação do profissional. Pagamento único. Reembolso manual: você cancela no pedido, em Vendas.</p></section>
+    <section class="card"><h2 class="t-card">Publicação</h2><div class="form form--grid">
+      ${field({ id: 'published_at', label: 'Data de publicação', type: 'date', value: pubDate, error: errors.published_at, note: 'Vazio = hoje. Data futura agenda a abertura do link.' })}
+      ${errors.publish ? html`<div class="alert alert--error" role="alert">${errors.publish}</div>` : ''}
+      <label class="check"><input type="checkbox" name="publish" value="1"${published ? raw(' checked') : ''}><span>Publicada (link aberto para compra)<br><small class="muted">Rascunho não abre para o público.</small></span></label>
+    </div></section>
+    <div class="row"><button class="btn btn--primary btn--lg" type="submit">${isNew ? 'Criar palestra' : 'Salvar palestra'}</button></div>
+  </form>
+  ${isNew ? '' : html`
+  <section class="card"><h2 class="t-card">Imagem de capa</h2>
+    <div class="coverbox">${course.cover_file_id ? html`<img src="/capas/${course.cover_file_id}" alt="Capa atual da palestra" class="cover">` : html`<p class="muted">Sem capa. A página mostra um fundo escuro com a marca.</p>`}</div>
+    <form method="post" action="/admin/cursos/${course.id}/capa" enctype="multipart/form-data" class="form">${csrfInput(ctx.csrf)}
+      <div class="field"><label for="capa">Enviar nova capa (PNG, JPG ou WEBP, até 3 MB)</label><input id="capa" type="file" name="arquivo" accept=".png,.jpg,.jpeg,.webp" required></div>
+      <div class="row"><button class="btn btn--outline" type="submit">Enviar capa</button></div></form>
+    ${course.cover_file_id ? html`<form method="post" action="/admin/cursos/${course.id}/capa/remover" class="inline">${csrfInput(ctx.csrf)}<button class="btn btn--ghost btn--sm" type="submit">Remover capa</button></form>` : ''}
+  </section>
+  <section class="card danger"><h2 class="t-card">Excluir palestra</h2>
+    <p class="muted">Só é possível excluir uma palestra sem pedidos. Com pedidos, deixe como rascunho para o link parar de vender.</p>
+    <form method="post" action="/admin/cursos/${course.id}/excluir" data-confirm="Excluir esta palestra? Não dá para desfazer.">${csrfInput(ctx.csrf)}<button class="btn btn--ghost btn--sm" type="submit">Excluir palestra</button></form></section>`}`;
+  return shell(ctx, isNew ? 'Nova palestra' : 'Editar palestra', content);
+}
+
 function cursoForm(ctx, { course, values, errors = {} }) {
+  if (isNew0(ctx, course) ? ctx.tipo === 'event' : C.typeOf(course) === 'event') return eventoForm(ctx, { course, values, errors });
   const isNew = !course;
   const dl = isNew ? ctx.tipo === 'download' : C.typeOf(course) === 'download';
   const noun = dl ? 'produto' : 'curso';

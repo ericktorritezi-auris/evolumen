@@ -29,6 +29,18 @@ function validCpf(v) {
   return true;
 }
 
+function validCnpj(v) {
+  const c = digits(v);
+  if (c.length !== 14 || /^(\d)\1{13}$/.test(c)) return false;
+  for (const n of [12, 13]) {
+    let sum = 0; let w = n - 7;
+    for (let i = 0; i < n; i++) { sum += Number(c[i]) * w; w = w === 2 ? 9 : w - 1; }
+    const d = sum % 11 < 2 ? 0 : 11 - (sum % 11);
+    if (d !== Number(c[n])) return false;
+  }
+  return true;
+}
+
 function profileFields(body, { allowCpf = false } = {}) {
   const errors = {};
   const name = String(body.name || '').trim().replace(/\s+/g, ' ');
@@ -62,4 +74,4 @@ function profileFields(body, { allowCpf = false } = {}) {
   };
 }
 
-module.exports = { validCpf, normalizeEmail, checkPassword, profileFields, digits, UFS };
+module.exports = { validCnpj, validCpf, normalizeEmail, checkPassword, profileFields, digits, UFS };

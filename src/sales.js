@@ -24,7 +24,16 @@ const fmtLong = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: 'Amer
 
 // ---------- preço ----------
 // Promoção e cupom nunca se somam: vale o menor preço. Renovação usa o preço de renovação, se o curso tiver, e não aceita cupom.
-function pricing(course, coupon, { renewal = false } = {}) {
+// Palestra: dois valores (online e presencial), sem promoção, cupom, afiliado nem renovação.
+const isEvent = (course) => !!course && course.product_type === 'event';
+function eventPrice(course, modality) {
+  const cents = modality === 'presencial' ? course.price_presencial_cents : course.price_cents;
+  return { list: cents || 0, final: cents || 0, source: 'full', coupon: null, off: 0, campaign: null, campaignOn: false, attributed: null };
+}
+const eventModalities = (course) => [...(course.price_cents > 0 ? ['online'] : []), ...(course.price_presencial_cents > 0 ? ['presencial'] : [])];
+
+function pricing(course, coupon, { renewal = false, modality = null } = {}) {
+  if (isEvent(course)) return eventPrice(course, modality);
   if (renewal) {
     const cents = course.renewal_price_cents != null ? course.renewal_price_cents : C.effectivePrice(course, new Date(), { campaign: false }).cents;
     return { list: course.price_cents, final: cents, source: 'renewal', coupon: null, off: Math.max(0, course.price_cents - cents) };
@@ -91,8 +100,8 @@ async function publishedDocs() {
 }
 
 // ---------- pedido ----------
-async function createOrder(cfg, req, { course, buyer, method, user, coupon, renewal, docs }) {
-  const price = pricing(course, coupon, { renewal });
+async function createOrder(cfg, req, { course, buyer, method, user, coupon, renewal, docs, modality = null }) {
+  const price = pricing(course, coupon, { renewal, modality });
   if (!(price.final > 0)) throw Object.assign(new Error('Este produto não tem valor de venda. Fale com o suporte.'), { status: 400, expose: true });
   const publicId = newPublicId();
   const ua = ((req.get && req.get('user-agent')) || '').slice(0, 300);
@@ -100,15 +109,18 @@ async function createOrder(cfg, req, { course, buyer, method, user, coupon, rene
   // Tudo sob trava por (curso, e-mail): clique duplo ou duas abas não geram duas cobranças.
   return db.tx(async (c) => {
     await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`order:${course.id}:${buyer.email}`]);
+    // Palestra: mesma empresa, mesma modalidade e mesmo valor reaproveita a cobrança em aberto (clique duplo).
     const dup = (await c.query(method === 'pix'
       ? `SELECT * FROM orders WHERE course_id = $1 AND lower(buyer->>'email') = $2 AND method = 'pix' AND status = 'pending' AND price_cents = $3 AND coupon_id IS NOT DISTINCT FROM $4::bigint AND pix_expires_at > now() + interval '2 minutes' ORDER BY id DESC LIMIT 1`
       : `SELECT * FROM orders WHERE course_id = $1 AND lower(buyer->>'email') = $2 AND method = 'card' AND status = 'pending' AND price_cents = $3 AND coupon_id IS NOT DISTINCT FROM $4::bigint AND checkout_url IS NOT NULL AND created_at > now() - interval '30 minutes' ORDER BY id DESC LIMIT 1`,
     [course.id, buyer.email, price.final, couponIdOf(price)])).rows[0];
-    if (dup) return dup;
+    // Palestra: só reaproveita se for a mesma modalidade e o mesmo CNPJ/CPF (o mesmo e-mail pode comprar para empresas diferentes).
+    if (dup && (dup.modality || null) === (modality || null) && (dup.buyer.cnpj || null) === (buyer.cnpj || null) && (dup.buyer.cpf || null) === (buyer.cpf || null)) return dup;
     const o = (await c.query(`INSERT INTO orders (public_id, user_id, course_id, kind, buyer, list_cents, price_cents, price_source, coupon_id, method, provider, terms_doc_id, privacy_doc_id, ip, user_agent, visitor_id, session_id, campaign_id, campaign_name)
       VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING *`,
     [publicId, user ? user.id : null, course.id, renewal ? 'renewal' : 'purchase', JSON.stringify(buyer), price.list, price.final, price.source, couponIdOf(price), method, cfg.paymentProvider,
       docs.terms.id, docs.privacy.id, req.ip || null, ua, ...require('./analytics').idsFrom(req), price.campaign ? price.campaign.id : null, price.campaign ? price.campaign.name : null])).rows[0];
+    if (modality) { await c.query('UPDATE orders SET modality = $2 WHERE id = $1', [o.id, modality]); o.modality = modality; }
     try {
       if (method === 'pix') {
         const r = await gw.createPix(cfg, { order: o, course });
@@ -170,6 +182,11 @@ async function applyPayment(cfg, bg, orderId, pay, req) {
         catch (e) { await c.query('ROLLBACK TO SAVEPOINT aff_cancel'); log.error('comissao_cancelar_falhou', { order: o.id, error: e.message }); res.audits.push(['affiliate_commission_failed', { order: o.id, acao: 'cancelar' }]); }
         if (cm) res.audits.push(['affiliate_commission_cancelled', { order: o.id, affiliate: cm.affiliate_id, commission: cm.id, valor: cm.amount_cents, motivo: pay.status }]);
         if (revoked) res.after.push(() => certs.revokeFor(o.user_id, o.course_id, pay.status === 'refunded' ? 'Reembolso do curso' : 'Estorno (chargeback) do pagamento'));
+        if (isEvent(course) && o.status === 'approved') {
+          const rd = require('./emails_events').refundDone(cfg, { course, order: o });
+          res.mails.push({ channel: 'corporate', to: o.buyer.email, ...rd });
+          for (const addr of (cfg.corpNotifyTo || [])) res.mails.push({ channel: 'corporate', to: addr, ...rd, subject: `[Cópia] ${rd.subject} · ${o.buyer.name}` });
+        }
         if (user && o.status === 'approved') res.mails.push({ to: user.email, ...emails.refundDone(cfg, { name: user.name, course, amountCents: o.paid_cents || o.price_cents }) });
         res.revokedAccess = revoked;
       }
@@ -197,6 +214,7 @@ async function bell(out) {
   const o = out.order; const title = out.course ? out.course.title : '';
   if (out.result === 'aprovado') {
     const who = (out.user && out.user.name) || (o.buyer && o.buyer.name) || 'Um aluno';
+    if (isEvent(out.course)) { await notify.toAdmins({ kind: 'sale', title: `${who} contratou uma palestra (${o.modality === 'presencial' ? 'presencial' : 'online'})`, body: title, link: `/admin/vendas/${o.id}`, key: 'sale:' + o.id, subject: null }); return; }
     await notify.toAdmins({ kind: 'sale', title: who + (o.kind === 'renewal' ? ' renovou o acesso' : ' acabou de comprar'), body: title, link: '/admin/vendas', key: 'sale:' + o.id, subject: out.user ? out.user.id : null });
     if (out.user) await notify.add(out.user.id, { kind: 'welcome', title: o.kind === 'renewal' ? 'Seu acesso foi renovado' : 'Pagamento confirmado. Bem-vindo!', body: title + (out.course && out.course.product_type === 'download' ? ' — seus arquivos já estão disponíveis.' : ' — comece pela primeira aula.'), link: '/curso/' + out.course.slug, key: 'welcome:' + o.id });
   } else if (out.result === 'refunded' || out.result === 'charged_back') {
@@ -208,6 +226,7 @@ async function bell(out) {
 
 // Aprovação: cria a conta (se preciso), grava aceites, cria ou estende a matrícula e registra o uso do cupom. Tudo na mesma transação.
 async function finalize(cfg, c, o, course, pay) {
+  if (isEvent(course)) return finalizeEvent(cfg, c, o, course, pay);
   const b = o.buyer;
   let user = o.user_id ? (await c.query('SELECT * FROM users WHERE id = $1 FOR UPDATE', [o.user_id])).rows[0] : null;
   if (!user) user = (await c.query('SELECT * FROM users WHERE lower(email) = $1 FOR UPDATE', [b.email])).rows[0] || null;
@@ -268,6 +287,19 @@ async function finalize(cfg, c, o, course, pay) {
   const affAudit = affFailed ? [['affiliate_commission_failed', { order: o.id }]] : aff && aff.commission ? [['affiliate_commission_created', { order: o.id, affiliate: aff.commission.affiliate_id, commission: aff.commission.id, valor: aff.commission.amount_cents, pct: Number(aff.commission.pct) }]]
     : aff && aff.skipped ? [['affiliate_commission_skipped', { order: o.id, affiliate: aff.affiliate, motivo: aff.skipped }]] : [];
   return { order: row, user, mails: [mail], audits: [['order_approved', { order: o.id, course: course.id, user: user.id, valor: paid, novo_usuario: !!password }], ...(couponFlag ? [[couponFlag, { order: o.id, coupon: o.coupon_id, user: user.id }]] : []), ...affAudit] };
+}
+
+// Palestra: não há conta, matrícula, aceite de aluno, cupom nem comissão. Só aprova o pedido e avisa o comprador e o administrador.
+async function finalizeEvent(cfg, c, o, course, pay) {
+  const paid = pay.paidCents || o.price_cents;
+  const row = (await c.query(`UPDATE orders SET status = 'approved', status_detail = $2, provider_payment_id = $3, paid_cents = $4, installments = $5,
+    approved_at = now(), refund_until = NULL, updated_at = now() WHERE id = $1 RETURNING *`, [o.id, pay.detail || null, pay.id, paid, pay.installments || null])).rows[0];
+  const mails = [{ channel: 'corporate', to: row.buyer.email, ...require('./emails_events').buyerApproved(cfg, { course, order: row }) }];
+  const admins = (await c.query("SELECT email FROM users WHERE role = 'admin' AND status = 'active'")).rows;
+  // O aviso da venda vai aos administradores e ao e-mail comercial (RESEND_CORP_NOTIFY_TO), sem repetir endereço.
+  const to = [...new Set([...admins.map((a) => String(a.email).toLowerCase()), ...(cfg.corpNotifyTo || [])])];
+  for (const addr of to) mails.push({ channel: 'corporate', to: addr, ...require('./emails_events').adminSale(cfg, { course, order: row }) });
+  return { order: row, user: null, mails, audits: [['event_order_approved', { order: o.id, course: course.id, modalidade: row.modality, valor: paid }]] };
 }
 
 // Encerra o acesso ligado a este pedido. Renovação volta ao prazo anterior; compra inicial cancela a matrícula.
@@ -353,10 +385,11 @@ async function sweepExpired(cfg, bg) {
     n++;
     const course = await C.byId(o.course_id);
     if (!course) continue;
-    bg(mailer.send(cfg, { to: o.buyer.email, ...emails.pixExpired(cfg, { name: o.buyer.name, course, retryUrl: `${cfg.baseUrl}/checkout/${course.slug}` }) }));
+    if (isEvent(course)) bg(mailer.send(cfg, { channel: 'corporate', to: o.buyer.email, ...require('./emails_events').pixExpired(cfg, { name: o.buyer.contact || o.buyer.name, course, retryUrl: `${cfg.baseUrl}/palestras/${course.slug}/comprar?m=${o.modality || 'online'}` }) }));
+    else bg(mailer.send(cfg, { to: o.buyer.email, ...emails.pixExpired(cfg, { name: o.buyer.name, course, retryUrl: `${cfg.baseUrl}/checkout/${course.slug}` }) }));
     await db.q('UPDATE orders SET reminder_sent_at = now() WHERE id = $1', [o.id]);
   }
   return n;
 }
 
-module.exports = { attributionNote, BLOCKED_MSG, pricing, checkCoupon, buyState, publishedDocs, createOrder, processPayment, applyPayment, canRequestRefund, requestRefund, approveRefund, rejectRefund, sweepExpired, newPublicId };
+module.exports = { isEvent, eventModalities, attributionNote, BLOCKED_MSG, pricing, checkCoupon, buyState, publishedDocs, createOrder, processPayment, applyPayment, canRequestRefund, requestRefund, approveRefund, rejectRefund, sweepExpired, newPublicId };

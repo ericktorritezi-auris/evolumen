@@ -83,14 +83,14 @@ function build(cfg, h) {
       (SELECT count(*)::int FROM lesson_progress p JOIN lessons l ON l.id = p.lesson_id WHERE p.user_id = e.user_id AND l.course_id = e.course_id) AS any_progress
     FROM enrollments e JOIN users u ON u.id = e.user_id JOIN courses c ON c.id = e.course_id
     WHERE e.origin = 'gift' ORDER BY e.created_at DESC LIMIT 200`)).rows;
-  const allCourses = async () => (await db.q('SELECT id, title, status FROM courses ORDER BY sort_order, id')).rows;
+  const allCourses = async () => (await db.q("SELECT id, title, status FROM courses WHERE product_type <> 'event' ORDER BY sort_order, id")).rows;
   const giftPage = async (req, res, status, extra = {}) => res.status(status).send(views.cortesias(ctx(req, res), { courses: await allCourses(), rows: await giftRows(), ...extra }));
 
   r.get('/admin/cortesias', (req, res) => giftPage(req, res, 200));
   r.post('/admin/cortesias', async (req, res) => {
     const course = ID.test(String(req.body.course || '')) ? await C.byId(req.body.course) : null;
     const checked = await access.check(req.body);
-    if (!course) checked.errors.course = 'Escolha o curso.';
+    if (!course || course.product_type === 'event') { checked.errors.course = 'Escolha o curso.'; }
     const keep = { values: { course: String(req.body.course || ''), email: String(req.body.email || '').slice(0, 254), name: String(req.body.name || '').slice(0, 120), until: String(req.body.until || '') } };
     if (Object.keys(checked.errors).length) return giftPage(req, res, 422, { errors: checked.errors, ...keep });
     const out = await access.grant(cfg, h, req, { course, checked, origin: 'gift' });
@@ -122,7 +122,7 @@ function build(cfg, h) {
   // ---------- cupons ----------
   r.get('/admin/cupons', async (req, res) => res.send(views.cuponsList(ctx(req, res), { rows: await K.list(), promos: await require('./promotions').list() })));
 
-  const formCourses = async () => (await db.q('SELECT id, title, price_cents, status FROM courses ORDER BY sort_order, id')).rows;
+  const formCourses = async () => (await db.q("SELECT id, title, price_cents, status FROM courses WHERE product_type <> 'event' ORDER BY sort_order, id")).rows;
   const formAffiliates = async (current = null) => { const l = await AFF.activeList(); if (current && !l.some((a) => String(a.id) === String(current))) { const a = await AFF.byId(current); if (a) l.push({ id: a.id, name: a.name + ' (inativo)', email: a.email }); } return l; };
   r.get('/admin/cupons/novo', async (req, res) => {
     const src = req.query.copiar ? await K.byId(req.query.copiar) : null;

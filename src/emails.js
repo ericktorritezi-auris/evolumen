@@ -119,7 +119,7 @@ function adminEmailRequest(cfg, student, newEmail) {
 }
 
 const brl = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-const nn = (c) => (c && c.product_type === 'download' ? 'produto' : 'curso');
+const nn = (c) => (c && c.product_type === 'download' ? 'produto' : c && c.product_type === 'event' ? 'palestra' : 'curso');
 const first = (n) => esc(String(n).split(' ')[0]);
 
 // Compra aprovada. Conta nova: leva login e senha provisória. Conta existente: só avisa do curso.
