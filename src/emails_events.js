@@ -17,7 +17,7 @@ function layout({ title, intro, bodyHtml = '', outro }) {
 ${bodyHtml}
 ${outro ? `<p style="margin:18px 0 0;font-size:13px;line-height:1.6;color:#5C5A55">${outro}</p>` : ''}
 </td></tr>
-<tr><td style="padding:16px 28px 24px;border-top:1px solid #E2CDB0;font-size:12px;color:#5C5A55;line-height:1.6;background:#FAF2E5">EvoLumen Corporate · Palestras para empresas.<br>Mais um produto Belle Planner.</td></tr>
+<tr><td style="padding:16px 28px 24px;border-top:1px solid #E2CDB0;font-size:12px;color:#5C5A55;line-height:1.6;background:#FAF2E5">EvoLumen Corporate · Palestras para empresas.</td></tr>
 </table></td></tr></table></body></html>`;
 }
 

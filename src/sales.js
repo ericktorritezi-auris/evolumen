@@ -182,7 +182,11 @@ async function applyPayment(cfg, bg, orderId, pay, req) {
         catch (e) { await c.query('ROLLBACK TO SAVEPOINT aff_cancel'); log.error('comissao_cancelar_falhou', { order: o.id, error: e.message }); res.audits.push(['affiliate_commission_failed', { order: o.id, acao: 'cancelar' }]); }
         if (cm) res.audits.push(['affiliate_commission_cancelled', { order: o.id, affiliate: cm.affiliate_id, commission: cm.id, valor: cm.amount_cents, motivo: pay.status }]);
         if (revoked) res.after.push(() => certs.revokeFor(o.user_id, o.course_id, pay.status === 'refunded' ? 'Reembolso do curso' : 'Estorno (chargeback) do pagamento'));
-        if (isEvent(course) && o.status === 'approved') res.mails.push({ channel: 'corporate', to: o.buyer.email, ...require('./emails_events').refundDone(cfg, { course, order: o }) });
+        if (isEvent(course) && o.status === 'approved') {
+          const rd = require('./emails_events').refundDone(cfg, { course, order: o });
+          res.mails.push({ channel: 'corporate', to: o.buyer.email, ...rd });
+          for (const addr of (cfg.corpNotifyTo || [])) res.mails.push({ channel: 'corporate', to: addr, ...rd, subject: `[Cópia] ${rd.subject} · ${o.buyer.name}` });
+        }
         if (user && o.status === 'approved') res.mails.push({ to: user.email, ...emails.refundDone(cfg, { name: user.name, course, amountCents: o.paid_cents || o.price_cents }) });
         res.revokedAccess = revoked;
       }
@@ -292,7 +296,9 @@ async function finalizeEvent(cfg, c, o, course, pay) {
     approved_at = now(), refund_until = NULL, updated_at = now() WHERE id = $1 RETURNING *`, [o.id, pay.detail || null, pay.id, paid, pay.installments || null])).rows[0];
   const mails = [{ channel: 'corporate', to: row.buyer.email, ...require('./emails_events').buyerApproved(cfg, { course, order: row }) }];
   const admins = (await c.query("SELECT email FROM users WHERE role = 'admin' AND status = 'active'")).rows;
-  for (const a of admins) mails.push({ channel: 'corporate', to: a.email, ...require('./emails_events').adminSale(cfg, { course, order: row }) });
+  // O aviso da venda vai aos administradores e ao e-mail comercial (RESEND_CORP_NOTIFY_TO), sem repetir endereço.
+  const to = [...new Set([...admins.map((a) => String(a.email).toLowerCase()), ...(cfg.corpNotifyTo || [])])];
+  for (const addr of to) mails.push({ channel: 'corporate', to: addr, ...require('./emails_events').adminSale(cfg, { course, order: row }) });
   return { order: row, user: null, mails, audits: [['event_order_approved', { order: o.id, course: course.id, modalidade: row.modality, valor: paid }]] };
 }
 

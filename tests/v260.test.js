@@ -142,6 +142,19 @@ test('reembolso manual: cancelar palestra e reembolsar, e-mail ao comprador', as
   assert.match((await new Browser(t.base).get(`/pedido/${pub}`)).text, /devolvido/);
 });
 
+test('cópia da venda e do reembolso para o comercial (RESEND_CORP_NOTIFY_TO)', async () => {
+  const cfg = t.cfg; const old = cfg.corpNotifyTo; cfg.corpNotifyTo = ['comercial@evolumen.com.br'];
+  try {
+    const { pub } = await buy(company({ email: 'copia@empresa.com.br' })); const o = await orderBy(pub); mailer.memory.length = 0;
+    await sim(o.public_id, 'approved');
+    const cp = mailer.memory.find((m) => m.to === 'comercial@evolumen.com.br'); assert.ok(cp, 'comercial recebe a venda'); assert.equal(cp.template, 'palestra_admin'); assert.match(cp.html, /Empresa Exemplo Ltda/);
+    assert.doesNotMatch(cp.html, /Belle Planner/, 'e-mail de palestra não leva a marca Belle Planner');
+    assert.equal(mailer.memory.filter((m) => m.template === 'palestra_comprador').length, 1);
+    mailer.memory.length = 0; await admin.post(`/admin/vendas/${o.id}/reembolsar`, {}, `/admin/vendas/${o.id}`);
+    assert.ok(mailer.memory.some((m) => m.to === 'comercial@evolumen.com.br' && /^\[Cópia\]/.test(m.subject)), 'comercial recebe cópia do reembolso');
+  } finally { cfg.corpNotifyTo = old; }
+});
+
 test('Pix vencido leva ao checkout da palestra', async () => {
   const { pub } = await buy(company({ email: 'vencido@empresa.com.br' })); const o = await orderBy(pub);
   await q("UPDATE orders SET pix_expires_at = now() - interval '10 minutes' WHERE id=$1", [o.id]); mailer.memory.length = 0;
