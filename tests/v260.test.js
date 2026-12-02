@@ -66,6 +66,15 @@ test('página da palestra: tema próprio, dois valores, aviso presencial e CTA',
   assert.equal((await new Browser(t.base).get('/palestras/curso-normal')).status, 404, 'curso não abre em /palestras');
 });
 
+test('logo da palestra leva à landing da EvoLumen em todas as telas', async () => {
+  for (const p of ['/palestras/escuta-ativa', '/palestras/escuta-ativa/comprar']) {
+    const h = (await new Browser(t.base).get(p)).text;
+    assert.match(h, /<a href="https:\/\/www\.evolumen\.com\.br" class="corp-top__logo"/, p);
+  }
+  const { pub } = await buy(company({ email: 'logo@empresa.com.br' }));
+  assert.match((await new Browser(t.base).get(`/pedido/${pub}`)).text, /href="https:\/\/www\.evolumen\.com\.br" class="corp-top__logo"/);
+});
+
 test('só online: sem seletor e sem aviso presencial', async () => {
   await q('UPDATE courses SET price_presencial_cents = NULL WHERE id=$1', [EV.id]);
   const pg = (await new Browser(t.base).get('/palestras/escuta-ativa')).text;

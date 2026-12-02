@@ -13,8 +13,11 @@ const brl = C.brl;
 const MODS = (c) => [...(c.price_cents > 0 ? [['online', c.price_cents]] : []), ...(c.price_presencial_cents > 0 ? [['presencial', c.price_presencial_cents]] : [])];
 const priceOf = (c, m) => (m === 'presencial' ? c.price_presencial_cents : c.price_cents);
 
+// O logo da Corporate leva à landing da EvoLumen, não à vitrine do Academy.
+const LANDING = 'https://www.evolumen.com.br';
+
 function shell({ cfg, title, content, flash, description = '' }) {
-  const body = html`<header class="corp-top"><a href="/" class="corp-top__logo" aria-label="EvoLumen Corporate"><img src="/static/img/corporate-escuro.svg" height="34" width="121" alt="EvoLumen Corporate"></a></header>
+  const body = html`<header class="corp-top"><a href="${LANDING}" class="corp-top__logo" aria-label="EvoLumen Corporate"><img src="/static/img/corporate-escuro.svg" height="34" width="121" alt="EvoLumen Corporate"></a></header>
 <main id="conteudo" class="corp-main">${flashBox(flash)}${content}</main>
 ${renderFooter(cfg)}`;
   return documentShell({ cfg, title, body, robots: 'noindex, nofollow', bodyClass: 'is-public theme-corp', description });
